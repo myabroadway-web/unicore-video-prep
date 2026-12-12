@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | `next-commercial-video-2026-12-w1-rev2` |
+| 版本 | `next-commercial-video-2026-12-w1-rev3` |
 | 日期 | 2026-12-12 |
 | schema | `content-facts/v1` 的 Markdown 表达（机器可读版随 W2 落 `*.facts.json`） |
 | 用途 | 为下一条 60 秒商业片提供**可追溯的事实底座**；本文件不放行的数字与情节，一律不得进脚本 |
@@ -10,7 +10,9 @@
 | 本轮拍板 | U1 删除漏单率对比｜U2 本轮取消 3 秒实测｜U3 永久删除"人工首响 4 小时"｜U4 删除省人算账｜U5 暂不依赖客户素材｜**W2 暂不放行** |
 | 本文件边界 | 本轮只做**只读核查 + 底稿修正**：未启动服务、未跑测试、未改产品代码、未渲染、未改 R2.2、未动 G08 与全局门禁 |
 
-> **修订原因**：第一版第 1.7 节写"调度器仅营业时段运行"，第 6 节却安排"23:41 进线 → 01:41 自动接管"。二者自相矛盾。本轮把故事改成代码能证明的版本，而不是为了让故事成立去改代码。
+> **rev2 修订原因**：第一版第 1.7 节写"调度器仅营业时段运行"，第 6 节却安排"23:41 进线 → 01:41 自动接管"。二者自相矛盾。上一轮把故事改成代码能证明的版本，而不是为了让故事成立去改代码。
+>
+> **rev3 修订原因（本轮）**：rev2 第 6 节第 4–7 镜把两条不同的产品流程接成了一条故事线——①「客户发来消息 → AI 生成回复 → 审核 → 外发」走 `LeadMessageService`；②「系统扫描沉默客户 → 生成跟进内容 → 创建主动跟进待审卡」走 `ProactiveSalesService`。用①的卡片、按钮、审批记录去证明②，属于证据错位。本轮只做只读核查与第 6 节重写（连带修正 1.3.2 里被证伪的两行），**未启动服务、未跑测试、未渲染、未改产品代码、未启动 W2**。
 
 ---
 
@@ -139,13 +141,16 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 | 环节 | 位置 | 事实 |
 |---|---|---|
 | 建卡（线索首触待审） | `LeadMessageService.java:460-501` | `DashboardCard`，`type="message"`，`priority="normal"`，标题「消息审核 · 公司名」，描述「待发送：…」，payload=`{leadId, leadMessageId, leadName, content, mode:"review"}`；同一线索已有 pending 卡则更新而不新建（`:469-485`、`:504-511`），避免刷屏 |
-| 建卡（客户沉默跟进待审） | `ProactiveSalesService.java:780-825` | `type="message"`、`priority="medium"`，标题「主动跟进 · 客户名」，payload 含 `proactive:true`、`customerId`、`silentDays`、`intent`；同客户去重（`:784-792`） |
+| 建卡（客户沉默跟进待审） | `ProactiveSalesService.java:780-825` | `type="message"`、`priority="medium"`，`DashboardCard.title` 存「主动跟进 · 客户名」，payload 含 `proactive:true`、`customerId`、`silentDays`、`intent`；同客户去重（`:784-792`）。**建卡前必须先 `createApproval` 成功（`:806`），未配置 Paperclip 时 `PaperclipApprovalClient.java:77-79` 抛错，`:742-749` 只记日志、不建卡** |
+| 卡片标题在界面上实际显示什么 | `FeedCard.vue:11` + `:596-602` | **卡头用 `titleMap[card.type]` 重新取标题，`message` 类型显示「消息审核」，`DashboardCard.title` 里的「主动跟进 · 客户名」不上屏**；卡身 `:48-54` 显示 客户名 / 客户原话 / AI 拟回复（80 字截断，`:53`） |
 | 实体与默认状态 | `entity/DashboardCard.java:11-38` | 表 `biz_dashboard_card`；`status` 默认 `"pending"`（`:28`）；代码中只出现 `pending` / `deferred` / `resolved` |
 | 查询（列表） | `DashboardController.java:87` | `GET /api/v1/dashboard/feed` |
 | 前端渲染 | `unicore-h5/src/components/FeedCard.vue:175-178` | `message` 卡三按钮：`拒绝` / `修改后发送` / `发送` |
 | 前端调用 | `unicore-h5/src/api/dashboard.js:22`、`:56` | `POST /v1/dashboard/cards/{id}/resolve`、`POST /v1/messages/review/{cardId}/send` |
 | 审批（线索卡） | `DashboardController.java:335-360` → `LeadMessageService.java:377-406` | `approve` → `approveCard` → 合规校验（`:396-399`）→ `deliver`（`:401`）→ 卡片 `resolved`（`:349-350`）；已发消息会被 409 拦截（`:392-394`） |
-| 审批（沉默跟进卡 / Paperclip 分支） | `DashboardController.java:371-384`、`:412-414` | 本地审批单 → `LocalApprovalExecutor.execute`；Paperclip 审批单 → `paperclipApprovalClient.approve/reject` |
+| 审批（主动跟进卡点「发送」） | `MessageReviewController.java:142-263` | **不走 `DashboardController`**：`:155-160` 按 cardId+租户取卡 → `:174-180` content 缺省时回退取卡片里存的 `agentReply` 全文 → `:210-226` 按 `customerId` 调 `wechatOutboundService.sendMessageToCustomer` → `:228-234` 落 OUTBOUND Message → `:236` `appendAgentReply` 进时间线 → `:245-246` 卡片 `resolved` → `:249-256` Paperclip 通过为 best-effort（失败只 warn，不影响已发出） |
+| 审批（主动跟进卡点「拒绝」） | `DashboardController.java:405-429` → `PaperclipApprovalClient.java:157-169` | 该卡 `approvalId` 是 Paperclip 审批单、不是本地审批单，`:371-403` 分支不命中，直接落 Paperclip reject；未配置或不可连时 `:422-427` 把失败返回前端。**「否决」本轮不成立、不得上屏** |
+| 审批（本地审批单 / Paperclip 通用分支） | `DashboardController.java:371-384`、`:412-414` | 本地审批单 → `LocalApprovalExecutor.execute`；Paperclip 审批单 → `paperclipApprovalClient.approve/reject`。适用于 `approval` / `outreach_batch` 类型卡，**不适用于线索消息卡与主动跟进卡的「发送」** |
 | 后端副作用 | `LeadMessageService.java:403` | 成功外发后写时间线：`✅ 审核通过并已外发（审核人：老板）` |
 | 权限边界 | `TenantInterceptor.java:20-44`；`DashboardController.java:208` | 只有租户级 Bearer 校验 + `findByIdAndTenantId`；**无 `@PreAuthorize` 角色校验** |
 | 幂等 / 状态保护 | `DashboardController.java:204-433` | **不校验卡片当前是否为 `pending`**，已 `resolved` 的卡可被再次 resolve；只有消息层有 `sent` 409 兜底 |
@@ -226,33 +231,102 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 
 ---
 
-## 6. 修正后的故事切入点（逐镜事实依据）
+## 6. 故事切入点（rev3：两条流程分开，八镜逐条重审）
 
-### 切入点：《23:41 的那条咨询》（保留标题，改掉中间那两小时）
+> **本轮只做一件事**：把 rev2 第 4–7 镜里混在一起的两条流程拆开。老板原话："它们不是同一条链路，不能把第一条的卡片、按钮和审批记录，拿来证明第二条的主动跟进过程。"
+>
+> - **流程甲（入站消息）**：客户发来消息 → AI 生成回复 → 老板审核 → 外发。代码主体在 `LeadMessageService`。
+> - **流程乙（主动跟进）**：系统扫描沉默客户 → 生成跟进内容 → 创建主动跟进待审卡 → 老板审批 → 外发。代码主体在 `ProactiveSalesService` + `MessageReviewController`。
+>
+> 本版：镜头 1–2 只讲流程甲；镜头 3–7 只讲流程乙；两条流程用的是**两位不同客户**，不剪成同一条线索的连续动作。
 
-**为什么还用它**：23:41 这个时间点本身是真实的——客户半夜来消息，产品确实会当场处理；第二天上班后确实会把"加了微信却没说过话"的客户挑出来开口。真正被证伪的只有"一点四十一分自动接管"这一个动作，删掉它，故事依然成立，而且更硬。
+### 6.1 两条链路的真实走向（不得混用的边界）
 
-**故事骨架（D3 允许 1.2–9s 单镜）**
+| 环节 | 流程甲：入站消息审核 | 流程乙：沉默客户主动跟进 |
+|---|---|---|
+| 触发 | 企微回调 `WecomCallbackController.java:34,114` → `NewMessageEventListener.java:90`（`@Async`，**无营业时段门禁**） | 定时心跳 `ProactiveSalesScheduler.java:127-128`（每 10 分钟一拍，相位错峰）→ `ProactiveSalesService.java:210-251` |
+| 生成 | `NewMessageEventListener.java:207-228` | `ProactiveSalesService.java:672-749`（构提示词 → 生成 → 事实守卫清理 → 直发或进待审） |
+| 要不要人审 | 全托管直发，其余建审核卡（`LeadMessageService.java:86-140`） | 全托管直发，其余一律进待审（`ProactiveSalesService.java:729-749`） |
+| 建卡 | `LeadMessageService.java:460-501`（`type="message"`，**无 `approvalId`**，payload 含 `leadId`） | `ProactiveSalesService.java:780-825`（`type="message"`，**`approvalId` 为 Paperclip 审批单**，payload 含 `proactive:true`、`customerId`） |
+| 卡片落库 | `ApprovalCardHelper.java:44-62`（`dashboardCardRepository.save`，`status` 默认 `pending`） | 同一个方法 |
+| 点「发送」 | `dashboardStore.sendMessageCard` → `POST /v1/messages/review/{cardId}/send` → `MessageReviewController.java:188-208`（有 `leadId` → `LeadMessageService.approveCard`） | **同一个接口**，走 `MessageReviewController.java:210-262`（无 `leadId`、有 `customerId` → 直接外发） |
+| 时间线留痕 | `LeadMessageService.java:403` 写「✅ 审核通过并已外发（审核人：老板）」 | `MessageReviewController.java:236` → `appendAgentReply`（`direction="agent"`、`status="sent"`），**没有"审核人"字样** |
 
-| # | 时间 | 画面 | 旁白 | 事实依据 | 标注 |
-|---|---|---|---|---|---|
-| 1 | 0–3s | 黑屏，手机亮起，23:41，一条企微咨询弹出 | "十一点四十一分，有人来问价。" | 企微回调真实存在（1-1，`WecomCallbackController.java:34,114`） | **情境示意**（测试租户自建对话，角标常驻） |
-| 2 | 3–9s | 后台实时：这条消息已落库，Agent 回复已生成并进入外发 | "这个点，没人看手机。可它已经回了。" | `NewMessageEventListener.java:90`（`@Async`，无时段门禁）、`:207-228`（生成→落库→外发） | **需真机在线**；只能拍真实结果，失败就拍失败，不许剪成已送达 |
-| 3 | 9–15s | 切到客户名单：一批"加了微信、一句话没说过"的客户躺在表里 | "还有些人，加了你，一句话没说过。" | `ProactiveSalesService.java:453-482`（候选条件：wecom/wechat 来源、无客户档案、无历史 agent 消息） | **可拍**（测试租户数据，标示意） |
-| 4 | 15–24s | 次日上班后，系统把它们挑出来，逐个写出第一句话 | "第二天上班没多久，它自己开口了。" | `:464-465`（起点=线索创建时间）、`:97-102`（2h/12h 门槛）、`ProactiveSalesScheduler.java:136-152`（9–20 才动手） | **可拍**；不写具体分钟，以录屏时间戳为准 |
-| 5 | 24–33s | 驾驶舱一张卡：「消息审核 · 公司名」/「待发送：…」 | "但它不替你说话——先问你一句。" | `LeadMessageService.java:460-501`；`DashboardCard.java:28`（默认 pending） | **可拍** |
-| 6 | 33–44s | 拇指点「发送」 | "你只做一件事：点头，或者否决。" | `FeedCard.vue:175-178` → `api/dashboard.js:22` → `DashboardController.java:335-360` → `LeadMessageService.java:377-406` | **可拍**；口径只能到"有入口、点了真发"，不得说"闭环已验证" |
-| 7 | 44–52s | 时间线出现：`✅ 审核通过并已外发（审核人：老板）` | "谁接的、几点接的、谁点的头，都留在记录里。" | `LeadMessageService.java:403`；`AgentDispatchLog.java:20-59` | **可拍**；若仍在队列，文案改为"已交给手机" |
-| 8 | 52–60s | 回到黑屏，一行字 | "想看看你自己的名单里，有多少人一直没人开口？" | 无承诺 | — |
+> **红线**：镜头 5 的卡片、镜头 6 的按钮、镜头 7 的时间线，只能引用**流程乙**这一列。甲列的证据只允许出现在镜头 1–2。
 
-**关键设计取舍（都是为了守住 D2 红线）**
+### 6.2 主动跟进卡：从创建到外发的完整代码路径（回答七个核查问题）
+
+| # | 核查问题 | 结论 | 证据（文件:行号） | 证据等级 |
+|---|---|---|---|---|
+| 1 | 主动跟进卡是否真实显示在当前驾驶舱？ | **是，前提是 Paperclip 已配置**。卡片落 `biz_dashboard_card`（`status="pending"`），`GET /api/v1/dashboard/feed` 会把它查出来 | 建卡 `ProactiveSalesService.java:819-822` → `ApprovalCardHelper.java:44-62`；查询 `DashboardController.java:114`、`:176-196` | **B 可运行**；未配置 `paperclip.company-id` 时 `createApproval` 抛错（`PaperclipApprovalClient.java:77-79`），`ProactiveSalesService.java:742-749` 只记日志、**不建卡** → 此时 **BLOCKED** |
+| 2 | 前端哪个组件展示它？ | `FeedCard.vue` 的 `card.type === "message"` 分支 | 卡头 `FeedCard.vue:11` + `:596-602`（**实际渲染标题是「消息审核」**）；卡身 `:48-54`（客户名 / 客户原话 / AI 拟回复，`:51` 截 50 字、正文截 80 字）；按钮 `:174-181` | **界面可拍**，但卡头文案与设计稿不一致，见 6.4 |
+| 3 | 点击发送后调用哪个接口？ | `POST /api/v1/messages/review/{cardId}/send` | `FeedCard.vue:174-181` → `:528-541` → `api/dashboard.js:56` → `MessageReviewController.java:142` | **B 可运行** |
+| 4 | 该接口实际执行哪个审批执行器？ | 既不是 `LocalApprovalExecutor`，也不走 `DashboardController` 任何分支；由 `MessageReviewController` 自己直接调外发服务 | `MessageReviewController.java:155-160`（取卡 + 租户校验）→ `:174-180`（content 缺省时回退取卡片里存的 `agentReply` 全文）→ `:210-226`（按 `customerId` 调 `wechatOutboundService.sendMessageToCustomer`） | **B 可运行** |
+| 5 | 外发成功后真实记录写在哪里？ | 三处：①企微外发任务表 ②`biz_message`（`direction="OUTBOUND"`）③线索对话时间线 `biz_lead_message` | `WechatOutboundService.java:101/109 → 119 → 206/224`（入队 `taskRepository.save`，由 `WecomOutboundTaskScheduler.java:100,131,211` 异步真发）；`MessageReviewController.java:228-234`（OUTBOUND）；`:236`（`appendAgentReply`，`direction="agent"`、`status="sent"`） | **B 可运行**；**真实送达**取决于真机在线，属真机回执 |
+| 6 | 有没有证据证明前端能看到这条成功记录？ | **只能说一半**。对话时间线页能看到这条 `agent` 消息；但驾驶舱没有审批历史，卡片 `resolved` 后从 feed 消失，"谁点的头"无界面证据 | 可见：`LeadsController.java:189`、`:245-255`；`unicore-h5/src/api/leads.js:47-63`。不可见：`DashboardController.java:114` 只查 `pending` | **可拍一半**："这句已经发出去、并且留在对话里"可拍；"谁审批的"不可拍 |
+| 7 | 哪些步骤只有代码、哪些有可实际拍摄的界面证据？ | 只有代码：候选筛选、生成与守卫、额度与冷却、建卡前的 Paperclip 前置。需真机：真实送达回执。界面可拍：待审卡本体、三按钮、点发送后的 loading 与结果提示、对话时间线 | 见上各行 | 汇总见 6.4 |
+
+**路径图（流程乙，一行一跳到下一行）**
+
+```
+ProactiveSalesScheduler.beat()                    每 10 分钟一拍，仅 9–20 点（:136-152）
+  └─ ProactiveSalesService.scan()/wakeAgent()     只跑 enabled 的员工（:210-251、:262-292）
+      └─ isCandidate(customer)                    有客户档案、备注名不是哈希串（:634-643）
+          └─ bucket(customer, agent)              客户刚说话则让路；我方 48h 内说过则跳过；
+                                                  最后活动 ≥ 金牌 2 天 / 专员 7 天（:831-858）
+              └─ touchOne()                       构提示词 → 生成 → 守卫清理（:672-749）
+                  ├─ 全托管 → 直接外发（:729-741）
+                  └─ 否则 → queueForReview()      同客户去重（:784-792）
+                        ├─ ensurePaperclipIssue() （:793、:935-945）
+                        ├─ createApproval()       Paperclip 未配置则抛错（:806）
+                        └─ createCard()           type=message、proactive=true（:808-822）
+                              └─ GET /dashboard/feed          卡片上屏（DashboardController:114）
+                                  └─ FeedCard「发送」（FeedCard.vue:174-181、:528-541）
+                                      └─ POST /messages/review/{cardId}/send（MessageReviewController:142）
+                                          ├─ 外发入队（WechatOutboundService:119-224）
+                                          ├─ 落 OUTBOUND Message（:228-234）
+                                          ├─ 进对话时间线（:236）
+                                          └─ 卡片 resolved（:245-246）
+```
+
+**旁证（不进画面，但决定能不能拍）**
+
+- **建卡 = Paperclip 已配置且可连**（`ProactiveSalesService.java:806`、`PaperclipApprovalClient.java:76-79`）。拍镜头 5 之前必须先确认这一点，否则现场根本不会有这张卡。
+- **「拒绝」是另一条路**：`FeedCard.vue:175` → `resolveAction("reject")` → `DashboardController.java:405-429` → `PaperclipApprovalClient.java:157-169`。该卡 `approvalId` 是 Paperclip 单，`:371-403` 的本地审批分支不命中；Paperclip 不可用时 `:422-427` 把失败返回前端。**"否决"本轮不得上屏。**
+- **卡身是摘要、外发是全文**：卡身显示 AI 拟回复的截断版（`FeedCard.vue:48-54`），实际发出的是 `agentReply` 全文（`MessageReviewController.java:174-180`）。
+
+### 6.3 修订后的八镜（每镜事实依据 + 可拍性）
+
+| # | 时间 | 画面 | 旁白 | 事实依据（文件:行号） | 标注 | 不得出现的说法 |
+|---|---|---|---|---|---|---|
+| 1 | 0–3s | 黑屏 → 手机亮起，23:41，企微里弹出一条**普通业务咨询** | "十一点四十一分，有人发来一条咨询。" | 企微入站回调 `WecomCallbackController.java:34,114` | **情境示意**（测试租户自建对话，角标常驻） | 不能说"问价 / 报价"（报价属关键节点，可能停审，见 1.2.3） |
+| 2 | 3–9s | 后台这条消息已落库；随后在客户对话里看到 AI 回复**确实发出去了** | "这个点没人守着，消息还是当场回了。" | `NewMessageEventListener.java:90`（`@Async`，无时段门禁）、`:207-228`；外发入队与异步真发 `WechatOutboundService.java:119-224`、`WecomOutboundTaskScheduler.java:100,131,211` | **需真机在线**；只能拍普通咨询、非关键节点，且**拍到真实外发成功**才能说"回了"；仍在队列时只能说"已经交给手机" | 删掉"没人看手机"（代码不可证） |
+| 3 | 9–15s | 切到客户名单：一批加了微信、长期没说话的客户（**另一位客户**，不是镜头 1 那位） | "还有些人，加了你，就一直没再说话。" | 候选条件：`ProactiveSalesService.java:634-643`（有客户档案、备注名有效且非哈希串）、`:831-858`（客户刚说话则让给回复链路；我方 48h 内说过则跳过；最后活动 ≥ 金牌 2 天 / 专员 7 天）、`:302-314`（必须能解析归属销售） | **可拍**（测试租户数据，标"情境示意"） | 不能说"所有没联系过的客户都会被扫" |
+| 4 | 15–24s | 次日上班时段，系统把符合条件的沉默客户筛出来，生成一条跟进内容，放进待办 | "上班后，它把这些客户筛出来，写好了第一句话——先放到你桌上。" | 时段门禁 `ProactiveSalesScheduler.java:45,48,51,136-152`；节拍 `:57,109,127-128`；生成与清理 `ProactiveSalesService.java:672-749`；进待审 `:742-749`、`:780-825`；额度 `:104-106` | **可拍**（以录屏时间戳为准） | 不能说"它自己开口了"；不能承诺"上班没多久就完成"（节拍相位、额度、候选排序都会影响） |
+| 5 | 24–33s | 驾驶舱这张待审卡：卡头「消息审核」，客户名 + 客户原话「（主动跟进）」+ AI 拟回复正文 + 三按钮 | "它不替你说话。写好了，等你点头。" | 建卡 `ProactiveSalesService.java:819-822`；落库 `ApprovalCardHelper.java:44-62`；查询 `DashboardController.java:114,176-196`；渲染 `FeedCard.vue:11,48-54,174-181,596-602`；前置 `:806` + `PaperclipApprovalClient.java:76-79` | **需真机 / 需 Paperclip 已配置**；建卡失败则本镜 **BLOCKED** | 不能说卡头是"主动跟进 · 客户名"（界面实际显示"消息审核"）；不得用 `LeadMessageService.java:460-501` 那张卡冒充 |
+| 6 | 33–44s | 拇指点「发送」→ loading → 卡片从待办里消失 | "你只做一件事：点头。" | `FeedCard.vue:174-181,528-541` → `api/dashboard.js:56` → `MessageReviewController.java:142,155-160,174-180,210-226,228-246` | **需真机**；口径只能到"点了、真发出去了" | 不得说"否决也走通了"（拒绝依赖 Paperclip）；不得说"闭环已验证" |
+| 7 | 44–52s | 打开这位客户的对话时间线：这条跟进出现在记录里 | "发出去的每一句，都留在对话里。" | `LeadsController.java:189`、`:245-255`（逐条 `LeadMessage`：direction / senderName / content / status / createdAt）；前端 `api/leads.js:47-63` | **可拍** | 删掉"谁接的、几点接的、谁点的头"——时间线只有消息记录；派单记录只在"员工详情 → 日志"（`AgentDetail.vue:565-587`）与开发者控制台（`DevConsole.vue:213,1071`），**不在驾驶舱** |
+| 8 | 52–60s | 回到黑屏，一行字 | "看看你的线索里，哪些客户还没有被联系。" | 无承诺 | — | 不暗示已有经过验证的数量统计 |
+
+### 6.4 仍然无法证明的镜头与表述（W2 不得写进去）
+
+1. **镜头 5 的卡头文案**：`DashboardCard.title` 里存了「主动跟进 · 客户名」，但 `FeedCard.vue:11` 用 `titleMap[card.type]` 覆盖，界面实际显示「消息审核」。要按设计稿出画必须改前端——**本轮未获授权改产品代码**。二选一：拍真实的「消息审核」，或等授权后再改。
+2. **"否决"**：拒绝链路强依赖 Paperclip（`DashboardController.java:405-429`、`PaperclipApprovalClient.java:157-169`），本轮没有任何可用配置证据 → 旁白与画面都删掉"否决"。
+3. **"谁点的头 / 几点点的头"**：驾驶舱只查 `pending`（`DashboardController.java:114`），无审批历史页；主动跟进路径的时间线只写 `agent/sent`（`MessageReviewController.java:236`），不写审核人 → 该表述删除。
+4. **精确到分钟的接管时刻**：节拍相位取决于服务启动时刻，加上额度与候选排序，代码只能给区间（9:00 之后第一个 10 分钟节拍起）→ 不写具体分钟。
+5. **"已送达"**：`sendMessageToCustomer` 只是入队（`WechatOutboundService.java:119-224`），真实送达由异步任务完成 → 没拍到回执就不能说"已送达"。
+6. **主动跟进情节的现场可复现性**：建卡前置是 Paperclip 可连（`:806`），本轮未验证该配置 → 镜头 5–6 的"可拍"仅指代码支持，不等于现场一定能出现这张卡。
+7. **"已验证的沉默客户数量"**：产品没有对外展示的沉默客户统计口径 → 镜头 8 只能给邀请，不能给数字。
+
+### 6.5 关键设计取舍（守住 D2 红线）
 
 1. **删掉"01:41 自动接管"**。这不是文案问题，是代码不支持；保留它就等于让整条片子建立在假事件上。
-2. **"夜里被接住"只指入站消息即时处理**，且必须限定在真机在线、非关键节点（报价/让价）的前提下；不得延伸成"线索被接管"。
-3. **不写"全天候/24 小时"**。反过来把"它只在上班时间动手，半夜是消息先接住"讲清楚，可信度更高。
-4. **"一键通过"降级为"有审批入口"**。镜头只拍"点一下 → 时间线出现外发记录"这个可观测结果，不喊闭环。
-5. **全片零百分比、零省人算账、零耗时数字**。故事靠"时间点 + 真实界面 + 记录"推进，不靠数字。
-6. **视觉主体是真实产品界面**（后台列表、待审卡、时间线），不是卡片动画——直接绕开 R2.2 "九宫格卡片感"的病根。
+2. **"夜里被接住"只指入站消息即时处理**，且限定在真机在线、非关键节点（报价/让价）的前提下；不得延伸成"线索被接管"。
+3. **两条流程、两位客户**。夜里那条是普通咨询；次日那条是另一位沉默客户。绝不剪成同一条线索从夜间一路无缝进审批。
+4. **主动跟进只能说"生成待审内容"**，不能说"它自己开口了"；什么时候生成只给区间，不给分钟。
+5. **"一键通过"降级为"有审批入口"**。镜头只拍"点一下 → 卡片消失 → 对话里出现这条记录"，不喊闭环。
+6. **不写"全天候 / 24 小时"**。反过来把"它只在上班时间动手，半夜是消息先接住"讲清楚，可信度更高。
+7. **全片零百分比、零省人算账、零耗时数字**。故事靠"时间点 + 真实界面 + 记录"推进，不靠数字。
 
 ---
 
@@ -270,6 +344,10 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 8. "一键通过、全自动闭环、已跑通"。
 9. 任何精确到分钟的接管时刻（"01:41""两小时后"）。
 10. 把示意数据说成客户真实经营状况。
+11. "它自己开口了 / 已经跟客户说了"——主动跟进只生成待审内容（`ProactiveSalesService.java:742-749`），发出与否取决于老板点不点。
+12. "谁接的、谁点的头都留在记录里"——驾驶舱没有审批历史（`DashboardController.java:114` 只查 `pending`），主动跟进链路的时间线不写审核人。
+13. "夜里来的客户，第二天被系统自动接着跟进"——把流程甲与流程乙剪成同一条线索，属于证据错位（见 6.1）。
+14. "否决也走通了"——拒绝链路强依赖 Paperclip（`DashboardController.java:405-429`），本轮无配置证据。
 
 ---
 
@@ -281,3 +359,4 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 - 没有把代码里存在的功能写成"已上线"：14 项能力中仅 1 项判 A，4 项判 D，其余为 B/C。
 - 没有渲染、没有改 R2.2、没有启动 W2–W6、没有动 G08 与全局门禁。
 - 没有新增组件、没有改 G06。
+- **rev3 补记**：只读核查了主动跟进链路（`ProactiveSalesService` → `MessageReviewController`），仍未启动服务、未跑测试，因此"点发送能发出"只到代码路径级（B），没有端到端实跑证据；`拒绝` 与"建卡前置的 Paperclip 配置"均未验证。
