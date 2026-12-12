@@ -1,8 +1,8 @@
-# 下一条商业视频 · 事实底稿（W1 修订版 rev4）
+# 下一条商业视频 · 事实底稿（W1 修订版 rev5）
 
 | 项 | 值 |
 |---|---|
-| 版本 | `next-commercial-video-2026-12-w1-rev4` |
+| 版本 | `next-commercial-video-2026-12-w1-rev5` |
 | 日期 | 2026-12-12 |
 | schema | `content-facts/v1` 的 Markdown 表达（机器可读版随 W2 落 `*.facts.json`） |
 | 用途 | 为下一条 60 秒商业片提供**可追溯的事实底座**；本文件不放行的数字与情节，一律不得进脚本 |
@@ -14,7 +14,9 @@
 >
 > **rev3 修订原因**：rev2 第 6 节第 4–7 镜把两条不同的产品流程接成了一条故事线——①「客户发来消息 → AI 生成回复 → 审核 → 外发」走 `LeadMessageService`；②「系统扫描沉默客户 → 生成跟进内容 → 创建主动跟进待审卡」走 `ProactiveSalesService`。用①的卡片、按钮、审批记录去证明②，属于证据错位。该轮完成第 6 节重写（连带修正 1.3.2 里被证伪的两行）。
 >
-> **rev4 修订原因（本轮，最后一轮事实收口）**：只修三处。①镜头 2 删掉"这个点没人守着"这类不可证描述，并把生成/入队/真机成功三件事分开；②新增 **6.2.1** 逐字段核查待审卡在 `FeedCard.vue` 里到底显示什么（结论：「客户原话」对主动跟进卡是硬编码占位串「（主动跟进）」，不是客户发言）；③新增 **6.2.2** 把"点击发送／入队／真机执行／取得回执"四态分开，并修正上一版把 `status="sent"` 当送达凭据的错误。**未启动服务、未跑测试、未发消息、未渲染、未改产品代码、未启动 W2。**
+> **rev4 修订原因（最后一轮事实收口）**：只修三处。①镜头 2 删掉"这个点没人守着"这类不可证描述，并把生成/入队/真机成功三件事分开；②新增 **6.2.1** 逐字段核查待审卡在 `FeedCard.vue` 里到底显示什么（结论：「客户原话」对主动跟进卡是硬编码占位串「（主动跟进）」，不是客户发言）；③新增 **6.2.2** 把"点击发送／入队／真机执行／取得回执"四态分开，并修正上一版把 `status="sent"` 当送达凭据的错误。
+>
+> **rev5 修订原因（全文口径一致性清理，未新增审计范围）**：rev4 只在第 6 节建立了四态口径，旧章节仍残留与四态冲突的概括。本轮只对齐文字，不动任何已核实的事实与镜头设计：①1.3.1 删掉"点一下就发出去了"，改为"提交外发任务 → 真机异步执行 → 只有成功回执才可说引擎确认已上屏"；②1.2.4 把"客户半夜发消息，系统当场就回了"改为"系统继续处理这一条：生成回复、交给手机外发"，并把"回复已上屏发出"限定在拿到真机成功回执之后；③1.3.2 及 6.2 中"真实外发调用 / 成功外发 / 外发成功后"等概括统一改为"调用外发接口并提交任务，后续由真机异步执行"。**未启动服务、未跑测试、未发消息、未渲染、未改产品代码、未启动 W2。**
 
 ---
 
@@ -121,7 +123,7 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 |---|---|
 | "白天在线的时候，超过两小时没人开口的客户，系统会自己挑出来写第一句话。" | "凌晨两点它自己醒了，把客户接了过去。" |
 | "上班后第一个节拍就把它捞出来，不用等人想起来。"（不写具体分钟） | "两小时后自动接管"（跨越 20:00–09:00 就不成立） |
-| "客户半夜发消息，系统当场就回了。"（限入站消息，且真机在线） | "24 小时在线，全天候接管" |
+| "夜里客户发来消息，系统会继续处理这一条：生成回复，交给手机外发。"（限入站消息；**只有拿到真机成功回执**才可说"回复已上屏发出"，否则只能说"已交给手机"） | "24 小时在线，全天候接管" |
 | "加了微信一句话没说过的客户，它也知道该怎么开口。" | "所有渠道的线索都会在夜里被自动跟进。" |
 
 ---
@@ -133,10 +135,10 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 | 级别 | 结论 | 依据 |
 |---|---|---|
 | ① 已有待审卡片 | **成立** | 卡片会真实落库，`status` 默认 `pending` |
-| ② 已有可用审批入口 | **成立** | 前端有三按钮，接口存在，点击后有真实外发调用 |
+| ② 已有可用审批入口 | **成立** | 前端有三按钮，接口存在；点击后**调用外发接口并提交任务**，后续由真机异步执行——**不等于已送达**（四态见 6.2.2） |
 | ③ 已验证完整审批闭环 | **不成立** | 无自动化测试覆盖"建卡→通过→状态变更→外发"，本轮也未启动服务跑过一次真机闭环 |
 
-> 因此脚本最多只能写到"你在驾驶舱点一下，它就发出去了"，**不能**写"已经跑通、零故障、全自动闭环"。
+> 因此脚本最多只能写到"你在驾驶舱点一下，这条外发任务就提交了"，**不能**写"点一下就发出去了"，也不能写"已经跑通、零故障、全自动闭环"。只有时间线出现「✅ 已送达（引擎确认消息已上屏）」（`WecomOutboundTaskScheduler.java:618-637`），才可升级为"已经发出去了"。
 
 ### 1.3.2 代码路径（逐段可复核）
 
@@ -150,10 +152,10 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 | 前端渲染 | `unicore-h5/src/components/FeedCard.vue:175-178` | `message` 卡三按钮：`拒绝` / `修改后发送` / `发送` |
 | 前端调用 | `unicore-h5/src/api/dashboard.js:22`、`:56` | `POST /v1/dashboard/cards/{id}/resolve`、`POST /v1/messages/review/{cardId}/send` |
 | 审批（线索卡） | `DashboardController.java:335-360` → `LeadMessageService.java:377-406` | `approve` → `approveCard` → 合规校验（`:396-399`）→ `deliver`（`:401`）→ 卡片 `resolved`（`:349-350`）；已发消息会被 409 拦截（`:392-394`） |
-| 审批（主动跟进卡点「发送」） | `MessageReviewController.java:142-263` | **不走 `DashboardController`**：`:155-160` 按 cardId+租户取卡 → `:174-180` content 缺省时回退取卡片里存的 `agentReply` 全文 → `:210-226` 按 `customerId` 调 `wechatOutboundService.sendMessageToCustomer` → `:228-234` 落 OUTBOUND Message → `:236` `appendAgentReply` 进时间线 → `:245-246` 卡片 `resolved` → `:249-256` Paperclip 通过为 best-effort（失败只 warn，不影响已发出） |
+| 审批（主动跟进卡点「发送」） | `MessageReviewController.java:142-263` | **不走 `DashboardController`**：`:155-160` 按 cardId+租户取卡 → `:174-180` content 缺省时回退取卡片里存的 `agentReply` 全文 → `:210-226` 按 `customerId` 调 `wechatOutboundService.sendMessageToCustomer`（**只把任务入队，见 6.2.2②**）→ `:228-234` 落 OUTBOUND Message → `:236` `appendAgentReply` 进时间线（`status="sent"` 是**提交态**，`LeadMessageService.java:442`）→ `:245-246` 卡片 `resolved` → `:249-256` Paperclip 通过为 best-effort（失败只 warn，**不回滚已提交的外发任务**） |
 | 审批（主动跟进卡点「拒绝」） | `DashboardController.java:405-429` → `PaperclipApprovalClient.java:157-169` | 该卡 `approvalId` 是 Paperclip 审批单、不是本地审批单，`:371-403` 分支不命中，直接落 Paperclip reject；未配置或不可连时 `:422-427` 把失败返回前端。**「否决」本轮不成立、不得上屏** |
 | 审批（本地审批单 / Paperclip 通用分支） | `DashboardController.java:371-384`、`:412-414` | 本地审批单 → `LocalApprovalExecutor.execute`；Paperclip 审批单 → `paperclipApprovalClient.approve/reject`。适用于 `approval` / `outreach_batch` 类型卡，**不适用于线索消息卡与主动跟进卡的「发送」** |
-| 后端副作用 | `LeadMessageService.java:403` | 成功外发后写时间线：`✅ 审核通过并已外发（审核人：老板）` |
+| 后端副作用 | `LeadMessageService.java:401-403` | `deliver()` 返回 `code=0`（**即任务已提交、尚未真机送达**）就写时间线 `✅ 审核通过并已外发（审核人：老板）`。字面含"已外发"，但写在提交点；真机送达另由 `WecomOutboundTaskScheduler.java:618-637` 追加「✅ 已送达（引擎确认消息已上屏）」 |
 | 权限边界 | `TenantInterceptor.java:20-44`；`DashboardController.java:208` | 只有租户级 Bearer 校验 + `findByIdAndTenantId`；**无 `@PreAuthorize` 角色校验** |
 | 幂等 / 状态保护 | `DashboardController.java:204-433` | **不校验卡片当前是否为 `pending`**，已 `resolved` 的卡可被再次 resolve；只有消息层有 `sent` 409 兜底 |
 
@@ -264,7 +266,7 @@ demo_seed.sql / tmp_demo_seed.sql / .promo3/seed.sql
 | 2 | 前端哪个组件展示它？ | `FeedCard.vue` 的 `card.type === "message"` 分支 | 卡头 `FeedCard.vue:11` + `:596-602`（**实际渲染标题是「消息审核」**）；卡身 `:48-54`（客户名 / 客户原话 / AI 拟回复，`:51` 截 50 字、正文截 80 字）；按钮 `:174-181` | **界面可拍**，但卡头文案与设计稿不一致，见 6.4 |
 | 3 | 点击发送后调用哪个接口？ | `POST /api/v1/messages/review/{cardId}/send` | `FeedCard.vue:174-181` → `:528-541` → `api/dashboard.js:56` → `MessageReviewController.java:142` | **B 可运行** |
 | 4 | 该接口实际执行哪个审批执行器？ | 既不是 `LocalApprovalExecutor`，也不走 `DashboardController` 任何分支；由 `MessageReviewController` 自己直接调外发服务 | `MessageReviewController.java:155-160`（取卡 + 租户校验）→ `:174-180`（content 缺省时回退取卡片里存的 `agentReply` 全文）→ `:210-226`（按 `customerId` 调 `wechatOutboundService.sendMessageToCustomer`） | **B 可运行** |
-| 5 | 外发成功后真实记录写在哪里？ | 四处：①企微外发任务表（`biz_wecom_outbound_task`）②`biz_message`（`direction="OUTBOUND"`）③线索对话时间线 `biz_lead_message`（提交即写）④时间线里的系统事件（真机结果回写） | `WechatOutboundService.java:101/109 → 119 → 206/224`（入队 `taskRepository.save`；异步真发 `WecomOutboundTaskScheduler.java:100,131,211`）；`MessageReviewController.java:228-234`（OUTBOUND）；`:236`（`appendAgentReply`，`status="sent"` 为**提交态**）；真机结果回写 `syncMessageDelivered`（`WecomOutboundTaskScheduler.java:618-637`）、`syncMessageFailed`（`:596-606`）、`syncMessageUncertain`（`:609-615`） | **B 可运行**；但"提交态"与"送达态"是两件事，见 6.2.2 |
+| 5 | 点「发送」之后，真实记录写在哪里？ | 四处：①企微外发任务表（`biz_wecom_outbound_task`）②`biz_message`（`direction="OUTBOUND"`）③线索对话时间线 `biz_lead_message`（提交即写）④时间线里的系统事件（真机结果回写） | `WechatOutboundService.java:101/109 → 119 → 206/224`（入队 `taskRepository.save`；异步真发 `WecomOutboundTaskScheduler.java:100,131,211`）；`MessageReviewController.java:228-234`（OUTBOUND）；`:236`（`appendAgentReply`，`status="sent"` 为**提交态**）；真机结果回写 `syncMessageDelivered`（`WecomOutboundTaskScheduler.java:618-637`）、`syncMessageFailed`（`:596-606`）、`syncMessageUncertain`（`:609-615`） | **B 可运行**；但"提交态"与"送达态"是两件事，见 6.2.2 |
 | 6 | 有没有证据证明前端能看到这条成功记录？ | **能，但要看的是"送达"那一条系统事件，不是 `status=sent`**。对话时间线页会显示：`status=sent` 的 agent 消息（提交就有）+ 真机成功后追加的「✅ 已送达（引擎确认消息已上屏）」；失败显示「❌ 发送失败：…」；无法确认显示「⚠️ 无法确认是否送达」。驾驶舱仍然没有审批历史，卡片 `resolved` 后从 feed 消失 | 可见：`LeadsController.java:189`、`:245-255`；`WecomOutboundTaskScheduler.java:634`、`:605`、`:614`；前端 `unicore-h5/src/api/leads.js:47-63`。不可见：`DashboardController.java:114` 只查 `pending` | **可拍**（送达事件可拍）；"谁审批的"仍不可拍 |
 | 7 | 哪些步骤只有代码、哪些有可实际拍摄的界面证据？ | 只有代码：候选筛选、生成与守卫、额度与冷却、建卡前的 Paperclip 前置。需真机：真实送达回执。界面可拍：待审卡本体、三按钮、点发送后的 loading 与结果提示、对话时间线 | 见上各行 | 汇总见 6.4 |
 
@@ -393,5 +395,6 @@ ProactiveSalesScheduler.beat()                    每 10 分钟一拍，仅 9–
 - 没有把代码里存在的功能写成"已上线"：14 项能力中仅 1 项判 A，4 项判 D，其余为 B/C。
 - 没有渲染、没有改 R2.2、没有启动 W2–W6、没有动 G08 与全局门禁。
 - 没有新增组件、没有改 G06。
+- **rev5 补记**：本轮只做旧章节与 6.2.2 四态的口径对齐（改的是文字概括，没有新增核查、没有改镜头设计），仍未启动服务、未跑测试、未发消息、未上真机；因此全文任何"发出去了"的表述都仍以「✅ 已送达（引擎确认消息已上屏）」为唯一升格条件，现场尚未拍到。
 - **rev4 补记**：本轮只读核对了待审卡字段映射与异步外发四态，仍未启动服务、未发测试消息、未上真机，因此「✅ 已送达」只有代码路径（`WecomOutboundTaskScheduler.java:618-637`），现场尚未拍过；建卡前置的 Paperclip 配置同样未验证。
 - **rev3 补记**：只读核查了主动跟进链路（`ProactiveSalesService` → `MessageReviewController`），仍未启动服务、未跑测试，因此"点发送能发出"只到代码路径级（B），没有端到端实跑证据；`拒绝` 与"建卡前置的 Paperclip 配置"均未验证。
